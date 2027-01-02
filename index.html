@@ -2871,28 +2871,28 @@
   }
 
   // ── 01·02/22 웨이터 전용 동숲 주민 말소리(Animalese) 옹알이 ──
-  // 글자마다 짧고 둥근 음절 하나: sine+triangle(260~680Hz) → 부드러운 lowpass(1100~1500Hz) → sfxBus.
-  // 거친 sawtooth·날카로운 고음 없이 BGM(웨이터 레스토랑 음악)에 은은하게 어우러지도록 gain 0.06~0.09 · 70~95ms 간격.
+  // 글자마다 짧고 둥근 음절 하나: sine+triangle(310~650Hz, 상승 최대 780Hz) → 부드러운 lowpass(2000~2600Hz) → sfxBus.
+  // BGM(웨이터 레스토랑 음악) 위에서도 또렷하게 들리도록 gain 0.22~0.28 · 65~85ms 간격.
   // 음소거(soundOn=false)·잠금(unlocked=false)이면 ac()가 null을 돌려줘 조용히 넘어간다.
   let waiterBabbleNextAt = 0;
   function sfxWaiterBabble(ch, k){
     const ctx = ac(); if(!ctx) return;
     const now = ctx.currentTime;
-    if(now < waiterBabbleNextAt) return;                    // 70~95ms 간격 — 30ms 타자에서도 다다다닥 겹치지 않게
-    waiterBabbleNextAt = now + 0.070 + Math.random() * 0.025;
+    if(now < waiterBabbleNextAt) return;                    // 65~85ms 간격 — 30ms 타자에서도 다다다닥 겹치지 않게
+    waiterBabbleNextAt = now + 0.065 + Math.random() * 0.020;
     ensureSfx(ctx);
     try { window.__waiterBabbleCount = (window.__waiterBabbleCount || 0) + 1; } catch(e){}
     const t = now + 0.004;
     const code = ch && ch.codePointAt ? ch.codePointAt(0) : 65;
     const h = (((code * 2654435761) >>> 0) ^ (((k + 1) * 40503) >>> 0)) >>> 0;
-    const base = 260 + (h % 301);                           // 260~560Hz 발랄한 기본음
+    const base = 310 + (h % 341);                           // 310~650Hz 발랄한 기본음
     const up = (h & 3) !== 0;                               // 대부분 살짝 올라가고 가끔 내려가는 억양
     const f1 = base;
-    const f2 = up ? Math.min(680, base * (1.14 + ((h >> 4) % 16) / 100))
-                  : Math.max(260, base * (0.84 + ((h >> 4) % 12) / 100));
-    const dur = 0.058 + ((h >> 8) % 22) / 1000;            // 58~79ms 짧은 음절
-    const lpf = 1100 + ((h >> 12) % 401);                  // 부드러운 lowpass 1100~1500Hz
-    const vol = 0.060 + ((h >> 20) % 4) * 0.010;           // 0.060~0.090 은은한 음량
+    const f2 = up ? Math.min(780, base * (1.14 + ((h >>> 4) % 16) / 100))
+                  : Math.max(310, base * (0.84 + ((h >>> 4) % 12) / 100));
+    const dur = 0.058 + ((h >>> 8) % 22) / 1000;           // 58~79ms 짧은 음절
+    const lpf = 2000 + ((h >>> 12) % 601);                 // 부드러운 lowpass 2000~2600Hz
+    const vol = 0.22 + ((h >>> 20) % 4) * 0.02;            // 0.22~0.28 또렷한 음량
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
     const lp = ctx.createBiquadFilter(), g = ctx.createGain(), g2 = ctx.createGain();
     o1.type = 'triangle';
