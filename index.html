@@ -2496,10 +2496,12 @@
   try { if(localStorage.getItem(SOUND_KEY) === 'off') soundOn = false; } catch(e){}
 
   // ---------- soft chiptune engine (pure Web Audio: sine / triangle warm tones + soft noise, zero files) ----------
-  // 뮤직 버스: [curBus(2.6)] → [musicLP: lowpass 2200Hz, Q 0.7] → [master 0.85] → 출력
+  // 뮤직 버스: [curBus(1.17)] → [musicLP: lowpass 2200Hz, Q 0.7] → [master 0.85] → 출력
   // (짧은 SFX 버스는 lowpass를 거치지 않고 master로 바로 — 또렷하지만 작게)
-  // 2.6: 커스텀 .m4a 곡들(-18 LUFS 균일화)과 체감 음량을 맞춘 값 — 합성 17곡 평균 약 -18.5 LUFS, 최대 피크 약 -2.7 dBFS(클리핑 없음)
-  const MUSIC_GAIN = 2.6;
+  // 1.17: 기존 2.6에서 45%로 낮춤(2027-01-02) — 커스텀 .m4a BGM vol 0.8→0.36과 같은 비율이라 합성 17곡·커스텀 곡의 체감 음량 균형이 유지된다. 배경음악이 웨이터 말소리·효과음을 덮지 않게.
+  const MUSIC_GAIN = 1.17;
+  const BGM_DUCK_RATIO = 0.4;                       // 웨이터 대사 타이핑 동안 BGM을 평소의 40%로 잠시 낮추는 덕킹 배율(2027-01-02)
+  let bgmDucked = false;
   const MUSIC_LP_HZ = 2200;
   const MUSIC_LP_Q = 0.7;
   let actx = null, master = null, musicLP = null, sfxBus = null, curBus = null, curFxBus = null, schedBrightBus = null, curNodes = [], nbuf = null;
@@ -2825,8 +2827,9 @@
     const ctx = ac(); if(!ctx) return;
     hush();
     const gen = loopGen;
-    curBus = ctx.createGain(); curBus.gain.value = MUSIC_GAIN; curBus.connect(musicLP || master);
-    curFxBus = ctx.createGain(); curFxBus.gain.value = MUSIC_GAIN * 0.92; curFxBus.connect(master);   // 폭죽 크래클용 밝은 보조 버스
+    const bm = bgmDucked ? BGM_DUCK_RATIO : 1;     // 웨이터 대사 타이핑 중이면 새 루프도 덕킹된 음량으로 시작
+    curBus = ctx.createGain(); curBus.gain.value = MUSIC_GAIN * bm; curBus.connect(musicLP || master);
+    curFxBus = ctx.createGain(); curFxBus.gain.value = MUSIC_GAIN * 0.92 * bm; curFxBus.connect(master);   // 폭죽 크래클용 밝은 보조 버스
     const bus = curBus;
     let tNext = ctx.currentTime + 0.05;
     let seq = intro || def;
@@ -2872,7 +2875,7 @@
 
   // ── 01·02/22 웨이터 전용 동숲 주민 말소리(Animalese) 옹알이 ──
   // 글자마다 짧고 둥근 음절 하나: sine+triangle(310~650Hz, 상승 최대 780Hz) → 부드러운 lowpass(2000~2600Hz) → sfxBus.
-  // BGM(웨이터 레스토랑 음악) 위에서도 또렷하게 들리도록 gain 0.22~0.28 · 65~85ms 간격.
+  // BGM(웨이터 레스토랑 음악) 위에서도 또렷하게 들리도록 gain 0.42~0.48(2027-01-02 0.22~0.28→상향) · 65~85ms 간격.
   // 음소거(soundOn=false)·잠금(unlocked=false)이면 ac()가 null을 돌려줘 조용히 넘어간다.
   let waiterBabbleNextAt = 0;
   function sfxWaiterBabble(ch, k){
@@ -2892,7 +2895,7 @@
                   : Math.max(310, base * (0.84 + ((h >>> 4) % 12) / 100));
     const dur = 0.058 + ((h >>> 8) % 22) / 1000;           // 58~79ms 짧은 음절
     const lpf = 2000 + ((h >>> 12) % 601);                 // 부드러운 lowpass 2000~2600Hz
-    const vol = 0.22 + ((h >>> 20) % 4) * 0.02;            // 0.22~0.28 또렷한 음량
+    const vol = 0.42 + ((h >>> 20) % 4) * 0.02;            // 0.42~0.48 또렷한 음량(기존 0.22~0.28의 약 1.7배). master 0.85 통과 후 peak ≈ 0.58 — BGM 덕킹(0.36×0.4) 중 합산 < 0.9, 클리핑 없음
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
     const lp = ctx.createBiquadFilter(), g = ctx.createGain(), g2 = ctx.createGain();
     o1.type = 'triangle';
@@ -2915,6 +2918,31 @@
     o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(sfxBus);
     o1.start(t); o1.stop(t + dur + 0.03);
     o2.start(t); o2.stop(t + dur + 0.03);
+  }
+
+  // 웨이터 장면(01/22 · 02/22)에서 대사가 타이핑되는 동안만 BGM을 평소의 40%로 살짝 낮추고(덕킹), 타이핑이 끝나면 원복한다.
+  // 커스텀 <audio> BGM은 volume을, 합성 칩튠 BGM은 curBus 게인을 조절한다.
+  function setBgmDuck(on){
+    on = !!on;
+    if(bgmDucked === on) return;
+    bgmDucked = on;
+    const mult = on ? BGM_DUCK_RATIO : 1;
+    if(actx && curBus){
+      try {
+        const t = actx.currentTime;
+        curBus.gain.cancelScheduledValues(t);
+        curBus.gain.setValueAtTime(curBus.gain.value, t);
+        curBus.gain.linearRampToValueAtTime(MUSIC_GAIN * mult, t + 0.12);
+        if(curFxBus){
+          curFxBus.gain.cancelScheduledValues(t);
+          curFxBus.gain.setValueAtTime(curFxBus.gain.value, t);
+          curFxBus.gain.linearRampToValueAtTime(MUSIC_GAIN * 0.92 * mult, t + 0.12);
+        }
+      } catch(e){}
+    }
+    const g = customGrp, a = g ? customEl[g] : null;
+    const cfg = (customKey && CUSTOM_BGM[customKey]) || (g && CUSTOM_BGM[g]) || null;
+    if(a && cfg){ try { a.volume = Math.max(0, Math.min(1, cfg.vol * mult)); } catch(e){} }
   }
 
   // ── 미니게임·관문용 부드러운 원샷 SFX ──
@@ -3278,23 +3306,23 @@
   function sfxNudge(){ play(T(104, [{ t:'triangle', v:.05, e:'soft', n:'E5:.2 A5:.25' }]), true); }
 
   // ---------- 장면 전용 사용자 오디오 BGM ----------
-  // 03/22 무한성 입장 · 08/22 나비보벳따우 · 15/22 그대를 사랑합니다 · 16/22 옐로 캣츠(예쁘다 귀엽다) · 17/22 케이크 4인방(빰빠밤) · 18/22 니가좋아 EDM 리믹스 · 21/22 인도 축하송 · 22/22 루피 생일 축하 노래 · 01/22~02/22 괴담 레스토랑(연속 재생) — 전 곡 -18 LUFS로 균일화, vol 0.8 통일
+  // 03/22 무한성 입장 · 08/22 나비보벳따우 · 15/22 그대를 사랑합니다 · 16/22 옐로 캣츠(예쁘다 귀엽다) · 17/22 케이크 4인방(빰빠밤) · 18/22 니가좋아 EDM 리믹스 · 21/22 인도 축하송 · 22/22 루피 생일 축하 노래 · 01/22~02/22 괴담 레스토랑(연속 재생) — 전 곡 -18 LUFS로 균일화, vol 0.36 통일(2027-01-02 0.8→0.36, 45%)
   // 해당 장면에 들어갈 때만 재생(처음부터·루프)하고, 다른 장면으로 이탈·음소거·화면 비활성화 시 즉시 pause + currentTime=0.
   // 단, 같은 파일을 쓰는 장면끼리(01/22 → 02/22 · 02/22 선택지 분기 · 뒤로가기)는 grp가 같으면 끊지 않고 그대로 이어 재생한다.
   // 로딩/재생에 실패하면 그 장면의 기존 합성 BGM(TUNES[key])으로 조용히 폴백한다.
   const CUSTOM_BGM = {
-    s2b: { src: 'assets/s2b_muhan_entry.m4a', vol: 0.8 },
-    s3:  { src: 'assets/s08_nabibobettau.m4a', vol: 0.8 },
-    s6:  { src: 'assets/s15_love_you.m4a', vol: 0.8 },
-    s6b: { src: 'assets/s21_india_birthday.m4a', vol: 0.8 },
-    s7:  { src: 'assets/s22_loopy_bday.m4a', vol: 0.8 },
-    yay: { src: 'assets/s18_niga_joa_edm.m4a', vol: 0.8 },
-    cats:  { src: 'assets/s16_pretty_cute.m4a', vol: 0.8 },    // 16/22 옐로 캣츠 — 다른 곡들과 같은 -18 LUFS로 균일화(파일 게인으로 맞춤, 전 곡 vol 0.8 통일)
-    cake4: { src: 'assets/s17_ppamppabam.m4a', vol: 0.8 },    // 17/22 케이크 4인방 — 버튼 셔터음('찰칵!')이 묻히지 않도록 이 곡만 파일 게인 -4 dB(약 -22 LUFS · 2026-12-31), vol은 다른 곡과 같이 0.8
-    s1:  { src: 'assets/waiter_restaurant.m4a', vol: 0.8, grp: 'waiter' },
-    s2q: { src: 'assets/waiter_restaurant.m4a', vol: 0.8, grp: 'waiter' },
-    s2y: { src: 'assets/waiter_restaurant.m4a', vol: 0.8, grp: 'waiter' },
-    s2n: { src: 'assets/waiter_restaurant.m4a', vol: 0.8, grp: 'waiter' }
+    s2b: { src: 'assets/s2b_muhan_entry.m4a', vol: 0.36 },
+    s3:  { src: 'assets/s08_nabibobettau.m4a', vol: 0.36 },
+    s6:  { src: 'assets/s15_love_you.m4a', vol: 0.36 },
+    s6b: { src: 'assets/s21_india_birthday.m4a', vol: 0.36 },
+    s7:  { src: 'assets/s22_loopy_bday.m4a', vol: 0.36 },
+    yay: { src: 'assets/s18_niga_joa_edm.m4a', vol: 0.36 },
+    cats:  { src: 'assets/s16_pretty_cute.m4a', vol: 0.36 },    // 16/22 옐로 캣츠 — 다른 곡들과 같은 -18 LUFS로 균일화(파일 게인으로 맞춤, 전 곡 vol 0.36 통일)
+    cake4: { src: 'assets/s17_ppamppabam.m4a', vol: 0.36 },    // 17/22 케이크 4인방 — 버튼 셔터음('찰칵!')이 묻히지 않도록 이 곡만 파일 게인 -4 dB(약 -22 LUFS · 2026-12-31), vol은 다른 곡과 같이 0.36
+    s1:  { src: 'assets/waiter_restaurant.m4a', vol: 0.36, grp: 'waiter' },
+    s2q: { src: 'assets/waiter_restaurant.m4a', vol: 0.36, grp: 'waiter' },
+    s2y: { src: 'assets/waiter_restaurant.m4a', vol: 0.36, grp: 'waiter' },
+    s2n: { src: 'assets/waiter_restaurant.m4a', vol: 0.36, grp: 'waiter' }
   };
   const CUSTOM_IDX = {};
   for(let ci = 0; ci < SCENES.length; ci++){
@@ -3365,7 +3393,7 @@
     if(!a){ if(TUNES[k]) startLoop(TUNES[k]); return; }
     const tok = ++customToken;
     customKey = k; customGrp = g;
-    try { a.volume = CUSTOM_BGM[k].vol; } catch(e){}
+    try { a.volume = CUSTOM_BGM[k].vol * (bgmDucked ? BGM_DUCK_RATIO : 1); } catch(e){}
     try { a.currentTime = 0; } catch(e){}
     const fallback = () => {                         // 자동재생 거부·재생 실패 → 그 장면의 합성 BGM으로 폴백
       if(tok !== customToken || customGrp !== g) return;
@@ -4662,6 +4690,7 @@
   }
   function startTyping(text, allowArrow, mode, voice){
     clearTimeout(typeTimer);
+    setBgmDuck(!!voice);                              // 웨이터(01·02/22) 대사가 타이핑되는 동안만 BGM 덕킹, 다른 대사가 시작되면 즉시 원복
     fullChars = Array.from(text || '');
     arrowAllowed = !!allowArrow;
     typing = true;
@@ -4684,6 +4713,7 @@
     typing = false;
     dtext.textContent = fullChars.join('');
     nextArrow.hidden = !arrowAllowed;
+    setBgmDuck(false);                                // 타이핑 끝 → BGM 원복
   }
 
   // ---------- bottom screen ----------
